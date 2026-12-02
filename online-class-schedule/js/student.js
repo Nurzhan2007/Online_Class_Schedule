@@ -1,24 +1,3 @@
-/*
- KBTU Online Class Schedule
- Student dashboard page: profile, GPA, degree progress, courses.
-
- Uses (already in the project):
-   i18n.js  -> TRANSLATIONS, t(), loc(), esc()
-   api.js   -> CourseAPI, DAY_ORDER
-   app.js   -> app, currentUser, header(), navigate()
-
- Load this file after api.js (see index.html).
-
- DATA NOTE
- The backend has no grades / GPA / faculty yet, so the academic data below is
- DEMO data. StudentAPI is the only place that knows where the data comes from.
- When the backend gets e.g. GET /api/me/profile and GET /api/me/grades,
- only StudentAPI.get() has to change - the page itself stays the same.
-*/
-
-// =================================
-// TRANSLATIONS (added to the existing ones)
-// =================================
 Object.assign(TRANSLATIONS.en, {
     "nav.student": "Student Dashboard",
 

@@ -1,5 +1,4 @@
 const { chromium } = require('playwright');
-// usage: node frontend-e2e.js ./online-class-schedule/index.html   (needs: npm i playwright)
 const path = require('path');
 const URL = 'file://' + path.resolve(process.argv[2] || './index.html');
 const results = [];
@@ -41,7 +40,6 @@ function rec(name, ok, info) { results.push({ name, ok, info: info || '' }); con
     'a.tleuov@kbtu.kz':[]};
   function exp(email){ let pts=0,cr=0,earned=0; G[email].forEach((row,i)=>row.forEach((g,k)=>{const c=CRED[i][k];pts+=GP[g]*c;cr+=c;if(g!=='F')earned+=c;})); return {gpa:cr?(pts/cr).toFixed(2):'—',earned}; }
 
-  // 1. all accounts log in and see the dashboard page
   for (const [e,pw,role] of ACCTS) {
     const p = await fresh();
     await login(p, e, pw);
@@ -65,7 +63,7 @@ function rec(name, ok, info) { results.push({ name, ok, info: info || '' }); con
     await p.context().close();
   }
 
-  // 2. wrong password lockout
+  // 2. qate password lockout
   { const p = await fresh();
     for (let i=0;i<3;i++){ await login(p,'student@kbtu.kz','wrong'+i); }
     await login(p,'student@kbtu.kz','student123');
@@ -91,7 +89,6 @@ function rec(name, ok, info) { results.push({ name, ok, info: info || '' }); con
     rec('default registration keeps the real day/time for all ' + courses.length + ' courses', bad.length === 0, bad.join(' | '));
     await p.context().close(); }
 
-  // 4. overlap detection, duplicate, seats, wrong instructor, teacher cannot register
   { const p = await fresh();
     await login(p,'a.kim@kbtu.kz','student123');
     const r = await p.evaluate(() => {
@@ -119,7 +116,6 @@ function rec(name, ok, info) { results.push({ name, ok, info: info || '' }); con
     await p.context().close(); }
 
 
-  // 4b. partial overlap / adjacent slots / preselected option equals real time
   { const p = await fresh();
     await login(p,'a.kim@kbtu.kz','student123');
     const r = await p.evaluate(() => {
@@ -150,7 +146,6 @@ function rec(name, ok, info) { results.push({ name, ok, info: info || '' }); con
     rec('details page preselects the real time + fixed instructor for all 21 courses', bad.length === 0, bad.join(' | '));
     await p.context().close(); }
 
-  // 5. seats: fill a course and try to register
   { const p = await fresh();
     await login(p,'d.omarov@kbtu.kz','student123');
     const r = await p.evaluate(() => {
@@ -163,7 +158,6 @@ function rec(name, ok, info) { results.push({ name, ok, info: info || '' }); con
     rec('full course rejects registration', r.left === 0 && !r.res.success && r.res.error === 'err.noSeats', JSON.stringify(r));
     await p.context().close(); }
 
-  // 6. UI flow: register then unregister, credits and my courses
   { const p = await fresh();
     await login(p,'a.kim@kbtu.kz','student123');
     await p.evaluate(() => { openCourse(1); });
@@ -184,7 +178,6 @@ function rec(name, ok, info) { results.push({ name, ok, info: info || '' }); con
     rec('role cannot register: ' + e, my.length === 0);
     await p.context().close(); }
 
-  // 8. new user: sign up through the form, survives reload, can log in
   { const p = await fresh();
     await p.evaluate(() => showRegister());
     await p.fill('input[name=name]', 'Test Student');
@@ -202,7 +195,6 @@ function rec(name, ok, info) { results.push({ name, ok, info: info || '' }); con
       rec('new student dashboard derives year from ID (25B -> Year 2)', /Year 2/.test(t), t); }
     await p.context().close(); }
 
-  // 9. languages + mobile no overflow on every page
   for (const w of [1280, 375, 320]) {
     const p = await fresh(w, 800);
     await login(p,'student@kbtu.kz','student123');

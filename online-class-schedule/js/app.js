@@ -41,8 +41,6 @@ function roomLabel(c) {
     return t("room." + c.room.kind) + " " + c.room.no;
 }
 
-// Standard time slots + the course's own slot, so the preselected
-// option always matches the real time of the course
 const STANDARD_SLOTS = ["09:00|10:50", "11:00|12:50", "13:00|14:50", "14:00|15:50", "16:00|17:50"];
 
 function timeSlotsFor(course) {
