@@ -24,13 +24,18 @@ def js_source(name):
 
 
 def translations():
-    """{lang: set of keys} from TRANSLATIONS in i18n.js."""
+    """{lang: set of keys} from TRANSLATIONS in i18n.js and the page modules."""
     source = js_source("i18n.js")
     result = {}
     for lang in LANGS:
         match = re.search(r"\n    (?:/\*[^\n]*\*/\s*|//[^\n]*\n\s*)*" + lang + r": \{(.*?)\n    \}", source, re.S)
         assert match, lang
         result[lang] = set(re.findall(r'^\s*"([\w.]+)":', match.group(1), re.M))
+    # Page modules add their own keys: Object.assign(TRANSLATIONS.en, {...}) (student.js)
+    for path in JS.glob("*.js"):
+        for lang, body in re.findall(r"Object\.assign\(TRANSLATIONS\.(\w+), \{(.*?)\n\}\);",
+                                     path.read_text(encoding="utf-8"), re.S):
+            result[lang] |= set(re.findall(r'^\s*"([\w.]+)":', body, re.M))
     return result
 
 
@@ -182,7 +187,7 @@ def test_scripts_load_in_dependency_order():
     html = (FRONTEND / "index.html").read_text(encoding="utf-8")
     scripts = re.findall(r'<script src="([^"]+)"', html)
 
-    assert scripts == ["js/i18n.js", "js/http.js", "js/api.js", "js/auth.js", "js/app.js"]
+    assert scripts == ["js/i18n.js", "js/http.js", "js/api.js", "js/auth.js", "js/app.js", "js/student.js"]
     for script in scripts:
         assert (FRONTEND / script).is_file(), script
 

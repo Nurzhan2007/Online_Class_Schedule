@@ -1,8 +1,9 @@
 const app = document.getElementById("app");
 
-let currentUser = getLocalCurrentUser();
+// The logged-in user, as returned by the server ({id, name, studentId, email, role}).
+let currentUser = null;
 
-// login | register | dashboard | courses | mycourses | details
+// login | register | dashboard | courses | mycourses | schedule | details
 let currentView = "login";
 
 let selectedCourseId = null;
@@ -20,34 +21,34 @@ const defaultFilters = {
 
 let filters = { ...defaultFilters };
 
+// Last error while loading data from the server (shown with a retry button).
+let dataError = null;
 
-function userEmail() {
-    return currentUser.email.toLowerCase();
+// True while a login / registration / enrollment request is running:
+// prevents double submissions.
+let busy = false;
+
+// True when the catalogue page is drawn with real data (then a background
+// refresh only redraws the rows and the search box keeps its focus).
+let coursesPageReady = false;
+
+const DATA_VIEWS = ["dashboard", "courses", "mycourses", "schedule", "details", "student"];
+
+
+function isStudent() {
+    return currentUser !== null && (currentUser.role || "student") === "student";
 }
 
 function myCourses() {
-    const ids = CourseAPI.getRegisteredIds(userEmail());
-
-    return CourseAPI.getAll().filter(c => ids.includes(c.id)).map(c => ({
-        ...c, ...CourseAPI.getSection(userEmail(), c.id)
-    }));
+    return CourseAPI.getMyCourses();
 }
 
 function timeRange(c) {
-    return c.start + " - " + c.end;
+    return esc(c.start) + " - " + esc(c.end);
 }
 
 function roomLabel(c) {
-    return t("room." + c.room.kind) + " " + c.room.no;
-}
-
-const STANDARD_SLOTS = ["09:00|10:50", "11:00|12:50", "13:00|14:50", "14:00|15:50", "16:00|17:50"];
-
-function timeSlotsFor(course) {
-    const own = course.start + "|" + course.end;
-    const slots = STANDARD_SLOTS.includes(own) ? STANDARD_SLOTS : STANDARD_SLOTS.concat(own);
-
-    return slots.slice().sort();
+    return t("room." + c.room.kind) + " " + esc(c.room.no);
 }
 
 function optionList(items, selected) {
@@ -59,9 +60,89 @@ function optionList(items, selected) {
     `).join("");
 }
 
-// Shows a translated error returned by CourseAPI
-function showApiError(result) {
-    alert(t(result.error, result.params));
+/* busy state: buttons with data-action are disabled while a request runs;
+   data-blocked="true" keeps a button disabled for its own reason
+   (already registered, no seats left). */
+function setBusy(value) {
+    busy = value;
+
+    document.querySelectorAll("button[data-action]").forEach(button => {
+        button.disabled = value || button.dataset.blocked === "true";
+    });
+}
+
+// Errors of user actions. 401 was already handled by onUnauthorized.
+function showActionError(error) {
+    if (error instanceof ApiError && error.status === 401) {
+        return;
+    }
+
+    alert(errorMessage(error));
+}
+
+/* Loading / error state of the server data */
+
+function dataPlaceholder() {
+    if (dataError) {
+        return `
+            <div class="card empty">
+                ${esc(errorMessage(dataError))}<br>
+                <button class="btn" onclick="retryLoad()">${t("app.retry")}</button>
+            </div>
+        `;
+    }
+
+    return `<div class="card empty">${t("app.loading")}</div>`;
+}
+
+// Data is loaded but the latest refresh failed: show the cached data plus a notice.
+function staleDataNotice() {
+    return CourseAPI.isLoaded() && dataError ? dataPlaceholder() : "";
+}
+
+function retryLoad() {
+    dataError = null;
+    renderView(currentView);
+    refreshData();
+}
+
+let refreshing = null;
+
+// Reload catalogue (+ my registrations) from the server, then redraw.
+// force: after a change (register/cancel) a load that started earlier may
+// carry old data, so wait for it and load once more.
+function refreshData(force) {
+    if (refreshing) {
+        return force ? refreshing.then(() => refreshData(true)) : refreshing;
+    }
+
+    refreshing = CourseAPI.load(isStudent())
+        .then(() => {
+            dataError = null;
+        })
+        .catch(error => {
+            if (!(error instanceof ApiError) || error.status !== 401) {
+                dataError = error;
+            }
+        })
+        .finally(() => {
+            refreshing = null;
+
+            if (currentUser && DATA_VIEWS.includes(currentView)) {
+                redrawWithNewData();
+            }
+        });
+
+    return refreshing;
+}
+
+function redrawWithNewData() {
+    if (currentView === "courses" && coursesPageReady && CourseAPI.isLoaded() && !dataError) {
+        updateCourseList();
+        return;
+    }
+
+    renderView(currentView);
 }
 
 /* til ayustyrushy */
@@ -89,7 +170,7 @@ function changeLanguage(lang) {
     render();
 }
 
-// Re-draws the page the user is currently on
+// Re-draws the page the user is currently on (no new requests)
 function render() {
 
     document.title = t("app.title");
@@ -104,7 +185,19 @@ function render() {
         return;
     }
 
-    navigate(currentView);
+    renderView(currentView);
+}
+
+/* start-up screen while the session is being restored */
+
+function showStartupLoading() {
+    app.innerHTML = `
+        <div class="login-page">
+            <div class="login-form">
+                <h2>${t("app.loading")}</h2>
+            </div>
+        </div>
+    `;
 }
 
 /* login page */
@@ -146,7 +239,7 @@ function showLogin() {
                     >
                 </div>
 
-                <button class="login-button" type="submit">
+                <button class="login-button" type="submit" data-action="login">
                     ${t("login.button")}
                 </button>
 
@@ -160,23 +253,32 @@ function showLogin() {
         </div>
     `;
 
-    document.getElementById("loginForm").onsubmit = function(e) {
+    document.getElementById("loginForm").onsubmit = async function(e) {
 
         e.preventDefault();
+
+        if (busy) return;
 
         const formData = new FormData(this);
 
         const email = formData.get("email").trim();
         const password = formData.get("password");
 
-        const result = authenticateLocalUser(email, password);
+        setBusy(true);
 
-        if (!result.success) {
-            alert(result.message);
+        try {
+            currentUser = await Auth.login(email, password);
+        } catch (error) {
+            // auth.invalid {n attempts left} / auth.locked {time} - exactly what the server says
+            alert(errorMessage(error));
             return;
+        } finally {
+            setBusy(false);
         }
 
-        currentUser = result.user;
+        CourseAPI.clear();
+        dataError = null;
+        filters = { ...defaultFilters };
 
         navigate("dashboard");
     };
@@ -234,7 +336,7 @@ function showRegister() {
                         required
                     >
 
-                    <button class="btn" type="submit">
+                    <button class="btn" type="submit" data-action="signup">
                         ${t("reg.create")}
                     </button>
 
@@ -250,22 +352,29 @@ function showRegister() {
         </div>
     `;
 
-    document.getElementById("registerForm").onsubmit = function(e) {
+    document.getElementById("registerForm").onsubmit = async function(e) {
 
         e.preventDefault();
 
+        if (busy) return;
+
         const formData = new FormData(this);
 
-        const result = registerLocalStudent({
-            name: formData.get("name"),
-            studentId: formData.get("studentId"),
-            email: formData.get("email"),
-            password: formData.get("password")
-        });
+        setBusy(true);
 
-        if (!result.success) {
-            alert(result.message);
+        try {
+            // Creates a real student account in the database.
+            await Auth.register({
+                name: formData.get("name"),
+                studentId: formData.get("studentId"),
+                email: formData.get("email"),
+                password: formData.get("password")
+            });
+        } catch (error) {
+            alert(errorMessage(error));
             return;
+        } finally {
+            setBusy(false);
         }
 
         alert(t("reg.success"));
@@ -338,15 +447,7 @@ function header() {
 
 /* navigation */
 
-function navigate(page) {
-
-    if (!currentUser || !validateAccessToken()) {
-        currentUser = null;
-        showLogin();
-        return;
-    }
-
-    currentView = page;
+function renderView(page) {
 
     document.title = t("app.title");
 
@@ -363,11 +464,34 @@ function navigate(page) {
     if (page === "details") showCourseDetails();
 }
 
+// Show a page from the cache at once, then refresh its data from the server.
+function navigate(page) {
+
+    if (!currentUser || !validateAccessToken()) {
+        endSession();
+        return;
+    }
+
+    currentView = page;
+
+    renderView(page);
+
+    if (page === "details") {
+        refreshSelectedCourse();
+    } else {
+        refreshData();
+    }
+}
+
 /* dashboard */
 
 function showDashboard() {
 
     const registered = myCourses();
+
+    const studentId = currentUser.studentId
+        ? " · " + esc(t("dash.studentId", { id: currentUser.studentId }))
+        : "";
 
     app.innerHTML = `
         ${header()}
@@ -379,8 +503,12 @@ function showDashboard() {
             </h1>
 
             <p class="subtitle">
-                ${t("dash.subtitle")}
+                ${t("dash.subtitle")}${studentId}
             </p>
+
+            ${!CourseAPI.isLoaded() ? dataPlaceholder() : `
+
+            ${staleDataNotice()}
 
             <div class="grid">
 
@@ -414,7 +542,7 @@ function showDashboard() {
                     <p>${t("dash.credits")}</p>
 
                     <div class="stat-number">
-                        ${CourseAPI.getTotalCredits(userEmail())}
+                        ${CourseAPI.getTotalCredits()}
                     </div>
 
                     <span class="badge">
@@ -433,6 +561,7 @@ function showDashboard() {
                 ${scheduleTable(registered)}
 
             </div>
+            `}
 
         </main>
 
@@ -470,7 +599,7 @@ function scheduleTable(registered, showAll = false) {
                 <tbody>
                     ${times.map(time => `
                         <tr>
-                            <td class="time-cell">${time}</td>
+                            <td class="time-cell">${esc(time)}</td>
                             ${DAY_ORDER.map(day => {
                                 const courses = registered.filter(c =>
                                     c.day === day && c.start === time
@@ -482,7 +611,7 @@ function scheduleTable(registered, showAll = false) {
                                             ? courses.map(course => `
                                                 <div class="schedule-course">
                                                     <strong>${esc(loc(course.name))}</strong>
-                                                    <span>${course.code}</span>
+                                                    <span>${esc(course.code)}</span>
                                                     <span>${timeRange(course)}</span>
                                                     <span>${esc(course.instructor)}</span>
                                                     <span>${roomLabel(course)}</span>
@@ -512,7 +641,7 @@ function scheduleTable(registered, showAll = false) {
                             ${courses.map(course => `
                                 <article class="schedule-course mobile-course">
                                     <strong>${esc(loc(course.name))}</strong>
-                                    <span>${course.code}</span>
+                                    <span>${esc(course.code)}</span>
                                     <span>${timeRange(course)}</span>
                                     <span>${esc(course.instructor)}</span>
                                     <span>${roomLabel(course)}</span>
@@ -533,8 +662,11 @@ function showUniversitySchedule() {
         <main class="container">
             <h1 class="page-title">${t("schedule.title")}</h1>
             <p class="subtitle">${t("schedule.subtitle")}</p>
+            ${!CourseAPI.isLoaded() ? dataPlaceholder() : `
+            ${staleDataNotice()}
             <div class="card schedule-legend"><span class="schedule-dot"></span>${t("schedule.legend")}</div>
             <div class="card">${scheduleTable(courses, true)}</div>
+            `}
         </main>
         <footer class="footer">${t("footer")}</footer>`;
 }
@@ -580,7 +712,7 @@ function courseRow(c) {
         <div class="course-row">
 
             <div class="cell cell-code" data-label="${t("col.code")}">
-                ${c.code}
+                ${esc(c.code)}
             </div>
 
             <div class="cell cell-name">
@@ -635,6 +767,22 @@ function updateCourseList() {
 
 function showCourses() {
 
+    if (!CourseAPI.isLoaded()) {
+
+        coursesPageReady = false;
+
+        app.innerHTML = `
+            ${header()}
+            <main class="container">
+                <h1 class="page-title">${t("catalog.title")}</h1>
+                <p class="subtitle">${t("catalog.subtitle")}</p>
+                ${dataPlaceholder()}
+            </main>
+            <footer class="footer">${t("footer")}</footer>
+        `;
+        return;
+    }
+
     const categoryItems = [["all", t("cat.all")]].concat(
         CourseAPI.getCategories().map(cat => [cat, t("cat." + cat)])
     );
@@ -672,6 +820,8 @@ function showCourses() {
             <p class="subtitle">
                 ${t("catalog.subtitle")}
             </p>
+
+            ${staleDataNotice()}
 
             <div class="card">
 
@@ -783,6 +933,8 @@ function showCourses() {
         </footer>
     `;
 
+    coursesPageReady = !dataError;
+
     document.getElementById("courseSearch").oninput = function() {
         filters.term = this.value;
         updateCourseList();
@@ -843,20 +995,53 @@ function openCourse(id) {
     navigate("details");
 }
 
+// Fresh seat count for the open course (GET /api/courses/{id}).
+function refreshSelectedCourse() {
+    const id = selectedCourseId;
+
+    CourseAPI.refreshCourse(id)
+        .then(() => {
+            if (currentUser && currentView === "details" && selectedCourseId === id && !busy) {
+                showCourseDetails();
+            }
+        })
+        .catch(error => {
+            if (error instanceof ApiError && error.status === 401) return;
+
+            if (error instanceof ApiError && error.status === 404) {
+                navigate("courses");   // the course no longer exists
+                return;
+            }
+
+            dataError = error;
+
+            if (currentView === "details") showCourseDetails();
+        });
+}
+
 function showCourseDetails() {
 
     const c = CourseAPI.getById(selectedCourseId);
 
     if (!c) {
-        navigate("courses");
+
+        if (CourseAPI.isLoaded()) {
+            navigate("courses");
+            return;
+        }
+
+        app.innerHTML = `
+            ${header()}
+            <main class="container">${dataPlaceholder()}</main>
+        `;
         return;
     }
 
-    const isRegistered = CourseAPI
-        .getRegisteredIds(userEmail())
-        .includes(c.id);
+    const isRegistered = CourseAPI.isRegistered(c.id);
 
     const seats = CourseAPI.getSeatsLeft(c.id);
+
+    const blocked = isRegistered || seats <= 0;
 
     let buttonLabel = t("course.register");
 
@@ -879,7 +1064,7 @@ function showCourseDetails() {
             <div class="card" style="margin-top:25px">
 
                 <p class="course-code">
-                    ${c.code}
+                    ${esc(c.code)}
                 </p>
 
                 <h1 class="page-title">
@@ -897,7 +1082,7 @@ function showCourseDetails() {
                 </p>
 
                 <div class="course-instructor">
-                    
+
                     <img
                         class="instructor-photo"
                          src="${c.id === 21
@@ -930,17 +1115,6 @@ function showCourseDetails() {
                 <div class="section-picker">
                     <h3>${t("section.title")}</h3>
                     <p class="muted">${t("section.help")}</p>
-                    <div class="section-grid">
-                        <label>${t("course.instructor")}
-                            <select id="sectionInstructor" disabled>${optionList([[c.instructor, c.instructor]], c.instructor)}</select>
-                        </label>
-                        <label>${t("course.day")}
-                            <select id="sectionDay">${optionList(DAY_ORDER.map(day => [day, t("day." + day)]), c.day)}</select>
-                        </label>
-                        <label>${t("course.time")}
-                            <select id="sectionTime">${optionList(timeSlotsFor(c).map(slot => [slot, slot.replace("|", "–")]), c.start + "|" + c.end)}</select>
-                        </label>
-                    </div>
                     <div class="registration-seats">
                         <span>${t("course.seats")}</span>
                         <strong>${seats}</strong>
@@ -948,8 +1122,11 @@ function showCourseDetails() {
                 </div>
 
                 <button class="btn"
+                    id="registerButton"
+                    data-action="register"
+                    data-blocked="${blocked}"
                     onclick="registerCourse(${c.id})"
-                    ${isRegistered || seats <= 0 ? "disabled" : ""}>
+                    ${blocked || busy ? "disabled" : ""}>
 
                     ${buttonLabel}
 
@@ -963,35 +1140,49 @@ function showCourseDetails() {
 
 /* register */
 
-function registerCourse(id) {
+async function registerCourse(id) {
 
-    if (!requireLocalRole("student")) return;
+    if (busy) return;   // a request is already running
+
+    if (!requireRole("student")) return;
 
     const course = CourseAPI.getById(id);
 
-    const [start, end] = document.getElementById("sectionTime").value.split("|");
-    const section = { instructor: document.getElementById("sectionInstructor").value, day: document.getElementById("sectionDay").value, start, end };
-    const check = CourseAPI.canRegister(userEmail(), id, section);
+    if (!course) return;
 
-    if (!check.success) {
-        showApiError(check);
-        return;
+    setBusy(true);
+
+    let registered = false;
+
+    try {
+        // Same checks as the real registration, nothing is saved yet.
+        await CourseAPI.checkRegistration(id);
+
+        if (!confirm(t("confirm.register", { name: loc(course.name) }))) {
+            return;
+        }
+
+        // Only the course id is sent; the server re-checks everything.
+        await CourseAPI.register(id);
+        registered = true;
+
+        alert(t("msg.registered", { name: loc(course.name) }));
+
+    } catch (error) {
+        showActionError(error);   // err.alreadyRegistered / err.noSeats / err.conflict ...
+    } finally {
+        setBusy(false);
     }
 
-    if (!confirm(t("confirm.register", { name: loc(course.name) }))) {
-        return;
+    if (!currentUser) return;
+
+    if (registered) {
+        currentView = "mycourses";
     }
 
-    const result = CourseAPI.register(userEmail(), id, section);
-
-    if (!result.success) {
-        showApiError(result);
-        return;
-    }
-
-    alert(t("msg.registered", { name: loc(course.name) }));
-
-    navigate("mycourses");
+    // Seats and registrations from the server (also after an error:
+    // the last seat may have been taken by someone else).
+    await refreshData(true);
 }
 
 /* my courses osy jerde tur*/
@@ -1013,7 +1204,7 @@ function showMyCourses() {
                 ${t("mycourses.subtitle")}
             </p>
 
-            ${registered.length ? `
+            ${!CourseAPI.isLoaded() ? dataPlaceholder() : staleDataNotice() + (registered.length ? `
 
                 <div class="grid">
 
@@ -1022,7 +1213,7 @@ function showMyCourses() {
                         <div class="card">
 
                             <p class="course-code">
-                                ${c.code}
+                                ${esc(c.code)}
                             </p>
 
                             <h3>${esc(loc(c.name))}</h3>
@@ -1044,7 +1235,9 @@ function showMyCourses() {
                             <br>
 
                             <button class="btn btn-light"
-                                onclick="unregisterCourse(${c.id})">
+                                data-action="unregister"
+                                onclick="unregisterCourse(${c.id})"
+                                ${busy ? "disabled" : ""}>
                                 ${t("course.unregister")}
                             </button>
 
@@ -1069,7 +1262,7 @@ function showMyCourses() {
 
                 </div>
 
-            `}
+            `)}
 
         </main>
 
@@ -1081,39 +1274,101 @@ function showMyCourses() {
 
 /* registerdi kaitaru*/
 
-function unregisterCourse(id) {
+async function unregisterCourse(id) {
 
-    if (!requireLocalRole("student")) return;
+    if (busy) return;
+
+    if (!requireRole("student")) return;
 
     if (!confirm(t("confirm.unregister"))) {
         return;
     }
 
-    CourseAPI.unregister(userEmail(), id);
+    setBusy(true);
 
-    showMyCourses();
+    try {
+        await CourseAPI.unregister(id);
+    } catch (error) {
+        showActionError(error);
+    } finally {
+        setBusy(false);
+    }
+
+    if (currentUser) {
+        await refreshData(true);   // my courses + seats from the server
+    }
 }
 
 /* logout */
 
-function logout() {
+async function logout() {
 
-    logoutUser();
+    if (busy) return;
+
+    setBusy(true);
+
+    await Auth.logout();   // revokes the token on the server
+
+    setBusy(false);
+
+    endSession();
+}
+
+// Forget everything about the session and show the login page.
+function endSession() {
+    currentUser = null;
+    Auth.clearSession();
+    CourseAPI.clear();
+    dataError = null;
+    filters = { ...defaultFilters };
+    showLogin();
+}
+
+// A protected request answered 401: token expired, revoked or missing.
+ApiClient.onUnauthorized = function(error) {
+
+    if (!currentUser) return;   // already handled (parallel requests)
 
     currentUser = null;
 
-    showLogin();
-}
+    alert(t(error.code === "auth.sessionExpired" ? "auth.sessionExpired" : "auth.loginFirst"));
 
+    endSession();
+};
 
-document.title = t("app.title");
+/* start-up: restore the session after a page refresh */
 
-if (currentUser) {
+async function boot() {
+
+    document.title = t("app.title");
+
+    if (TokenStore.status() !== "valid") {
+        TokenStore.clear();
+        showLogin();
+        return;
+    }
+
+    showStartupLoading();
+
+    try {
+        currentUser = await Auth.restore();   // GET /api/auth/me
+    } catch (error) {
+        Auth.clearSession();
+        showLogin();
+
+        // 401: the token was revoked or has expired - just log in again.
+        if (!(error instanceof ApiError) || error.status !== 401) {
+            alert(errorMessage(error));
+        }
+        return;
+    }
+
+    if (!currentUser) {
+        showLogin();
+        return;
+    }
 
     navigate("dashboard");
-
-} else {
-
-    showLogin();
-
 }
+
+boot();

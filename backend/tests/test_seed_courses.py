@@ -18,17 +18,18 @@ def test_first_run_creates_everything(db):
     result = seed_all(db)
 
     assert len(result["demo_users"]) == 3
+    assert len(result["demo_students"]) == 5
     assert len(result["teachers"]) == 16
     assert result["courses"] == [c["code"] for c in COURSES]
-    assert counts(db) == (19, 21)
+    assert counts(db) == (24, 21)
 
 
 def test_running_the_seed_again_creates_nothing(db):
     seed_all(db)
 
     for _ in range(2):
-        assert seed_all(db) == {"demo_users": [], "teachers": [], "courses": []}
-    assert counts(db) == (19, 21)
+        assert seed_all(db) == {"demo_users": [], "demo_students": [], "teachers": [], "courses": []}
+    assert counts(db) == (24, 21)
 
 
 def test_original_ids_are_kept(db):
@@ -60,7 +61,7 @@ def test_seed_restores_a_missing_original_course(db):
     db.commit()
 
     assert seed_all(db)["courses"] == ["DES101"]
-    assert counts(db) == (19, 21)
+    assert counts(db) == (24, 21)
 
 
 def test_teacher_accounts_are_real_hashed_logins(client, db):

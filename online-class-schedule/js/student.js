@@ -458,17 +458,10 @@ const StudentAPI = {
         };
     },
 
-    // Courses the student is registered for now
-    currentCourses(email) {
-        return CourseAPI.getRegisteredIds(email)
-            .map(id => {
-                const course = CourseAPI.getById(id);
-
-                return course
-                    ? { ...course, ...CourseAPI.getSection(email, id) }
-                    : null;
-            })
-            .filter(Boolean)
+    // Courses the student is registered for now (from GET /api/me/registrations)
+    currentCourses() {
+        return CourseAPI.getMyCourses()
+            .slice()
             .sort((a, b) =>
                 DAY_ORDER.indexOf(a.day) - DAY_ORDER.indexOf(b.day) ||
                 a.start.localeCompare(b.start)
@@ -481,7 +474,7 @@ const StudentAPI = {
         const finished = data.semesters.reduce(
             (all, s) => all.concat(s.courses), []
         );
-        const current = this.currentCourses(user.email);
+        const current = this.currentCourses();
 
         return {
             profile: data.profile,

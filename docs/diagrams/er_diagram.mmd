@@ -1,0 +1,58 @@
+erDiagram
+    USERS ||--o{ COURSES : "teaches (teacher_id)"
+    USERS ||--o{ REGISTRATIONS : "enrolls (user_id)"
+    COURSES ||--o{ REGISTRATIONS : "has students (course_id)"
+    USERS ||--o{ REVOKED_TOKENS : "logged out (user_id)"
+    USERS ||..o| LOGIN_ATTEMPTS : "failed logins (by email)"
+
+    USERS {
+        int id PK
+        string name
+        string student_id UK "nullable, students only"
+        string email UK "lower-case"
+        string password_hash "PBKDF2, never plain"
+        string role "student | teacher | admin"
+        datetime created_at
+    }
+
+    COURSES {
+        int id PK
+        string code UK "5-10 chars"
+        string category
+        string name_en
+        string name_ru
+        string name_kk
+        text description_en
+        text description_ru
+        text description_kk
+        int teacher_id FK "users.id, ON DELETE RESTRICT"
+        int credits "1-10"
+        string day "mon..fri"
+        string start_time "HH:MM"
+        string end_time "HH:MM, > start_time"
+        string room_kind
+        string room_no
+        int seats "1-500"
+        datetime created_at
+        datetime updated_at
+    }
+
+    REGISTRATIONS {
+        int id PK
+        int user_id FK "users.id, ON DELETE CASCADE"
+        int course_id FK "courses.id, ON DELETE RESTRICT"
+        datetime created_at
+    }
+
+    REVOKED_TOKENS {
+        string jti PK "JWT id"
+        int user_id FK "users.id, ON DELETE CASCADE"
+        datetime expires_at
+    }
+
+    LOGIN_ATTEMPTS {
+        string email PK
+        int failed_count
+        datetime locked_until "nullable"
+        datetime updated_at
+    }

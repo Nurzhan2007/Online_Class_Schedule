@@ -31,6 +31,19 @@ DEMO_USERS = [
      "password": "admin123", "role": Role.ADMIN},
 ]
 
+# Extra demo students with a filled Student Dashboard (grades, GPA) in
+# online-class-schedule/js/student.js (DEMO_ACADEMIC). Before, these accounts
+# only existed in the browser with plain-text passwords; now they live in the
+# database like every other account (password stored as a PBKDF2 hash).
+DEMO_STUDENT_PASSWORD = "student123"
+DEMO_STUDENTS = [
+    {"name": "Aruzhan Sadvakassova", "student_id": "23B031118", "email": "a.sadvakassova@kbtu.kz"},
+    {"name": "Madina Zhaksybekova", "student_id": "24B031312", "email": "m.zhaksybekova@kbtu.kz"},
+    {"name": "Alina Kim", "student_id": "24B061233", "email": "a.kim@kbtu.kz"},
+    {"name": "Dias Omarov", "student_id": "25B061204", "email": "d.omarov@kbtu.kz"},
+    {"name": "Arman Tleuov", "student_id": "26B061007", "email": "a.tleuov@kbtu.kz"},
+]
+
 # Demo password for the 16 instructor accounts (john.smith@kbtu.kz, ...).
 TEACHER_DEMO_PASSWORD = "teacher123"
 
@@ -46,6 +59,17 @@ def seed_demo_users(db: Session) -> list[str]:
         exists = db.scalar(select(User.id).where(User.email == demo["email"]))
         if exists is None:
             create_user(db, **demo)
+            created.append(demo["email"])
+    return created
+
+
+def seed_demo_students(db: Session) -> list[str]:
+    """Create missing extra demo students; return the emails that were created."""
+    created = []
+    for demo in DEMO_STUDENTS:
+        exists = db.scalar(select(User.id).where(User.email == demo["email"]))
+        if exists is None:
+            create_user(db, password=DEMO_STUDENT_PASSWORD, role=Role.STUDENT, **demo)
             created.append(demo["email"])
     return created
 
@@ -110,6 +134,7 @@ def seed_courses(db: Session) -> list[str]:
 def seed_all(db: Session) -> dict[str, list[str]]:
     return {
         "demo_users": seed_demo_users(db),
+        "demo_students": seed_demo_students(db),
         "teachers": seed_teachers(db),
         "courses": seed_courses(db),
     }
@@ -126,6 +151,7 @@ def main() -> None:
         close_db()
 
     print(f"Created: {len(result['demo_users'])} demo accounts, "
+          f"{len(result['demo_students'])} demo students, "
           f"{len(result['teachers'])} teacher accounts, {len(result['courses'])} courses.")
     print(f"In database: {users} users, {courses} courses.")
 

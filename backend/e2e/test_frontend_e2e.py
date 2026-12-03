@@ -450,3 +450,67 @@ def test_server_errors_do_not_leak_details(ui):
     ui.page.wait_for_selector("text=Server error. Please try again later.")
 
     assert "Traceback" not in ui.text()
+
+
+# ------------------------------------------------------------- 21 student dashboard
+# Week 14 (24B031712): the Student Dashboard page reads the student's courses
+# from the backend (GET /api/me/registrations), not from localStorage, and the
+# browser no longer holds any account passwords.
+
+def test_21_dashboard_lists_my_courses_from_the_database(ui, new_student):
+    logged_in_student(ui, new_student)
+    register_via_ui(ui, "CS101")      # 5 credits
+    register_via_ui(ui, "MATH101")    # 4 credits
+
+    ui.nav("Student Dashboard")
+    codes = ui.page.locator("section.card .sd-table tbody tr td:first-child").all_inner_texts()
+    assert sorted(c.strip() for c in codes) == ["CS101", "MATH101"]
+
+    numbers = [n.strip() for n in ui.page.locator(".stat-number").all_inner_texts()]
+    assert numbers[2:4] == ["9", "2"]          # credits in progress, courses this semester
+    assert any(r.url.endswith("/api/me/registrations") for r in ui.requests)
+
+
+def test_21_dashboard_follows_a_cancellation(ui, new_student, api):
+    logged_in_student(ui, new_student)
+    register_via_ui(ui, "CS101")
+    ui.nav("Student Dashboard")
+    assert "CS101" in ui.text()
+
+    # cancel through the API (as if from another tab), then reopen the page
+    token = ui.page.evaluate("() => sessionStorage.getItem('kbtu_access_token')")
+    auth = {"Authorization": f"Bearer {token}"}
+    courses = api.get(BASE_URL + "/api/courses", headers=auth).json()
+    course_id = next(c["id"] for c in courses if c["code"] == "CS101")
+    response = api.delete(BASE_URL + f"/api/me/registrations/{course_id}", headers=auth)
+    assert response.status == 204
+
+    ui.nav("Home")
+    ui.nav("Student Dashboard")
+    assert "You have no registered courses this semester." in ui.text()
+
+
+def test_21_demo_student_with_grades_logs_in_through_the_api(ui):
+    ui.open().login("a.sadvakassova@kbtu.kz", "student123")
+    assert ui.api_posts("/api/auth/login")
+
+    ui.nav("Student Dashboard")
+    assert ui.page.inner_text(".sd-name") == "Aruzhan Sadvakassova"
+    assert ui.page.locator(".stat-number").first.inner_text().strip() != "—"   # GPA from demo grades
+
+
+def test_21_demo_student_gpa(ui):
+    ui.open().login(*STUDENT)
+    ui.nav("Student Dashboard")
+    assert ui.page.locator(".stat-number").first.inner_text().strip() == "3.54"
+
+
+def test_21_no_passwords_in_the_browser(ui):
+    ui.open().login(*STUDENT)
+    assert ui.page.evaluate("typeof DEMO_USERS") == "undefined"
+    storage = ui.page.evaluate("JSON.stringify(Object.assign({}, localStorage))")
+    for secret in ("student123", "teacher123", "admin123"):
+        assert secret not in storage
+    for script in ("js/auth.js", "js/api.js", "js/app.js", "js/student.js"):
+        source = ui.page.request.get(BASE_URL + "/" + script).text()
+        assert "admin123" not in source and "student123" not in source, script
